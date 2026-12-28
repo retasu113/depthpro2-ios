@@ -15,6 +15,8 @@ final class ScanEngine: NSObject, ARSessionDelegate {
     private(set) var points: [SIMD3<Float>] = []
     private(set) var colors: [SIMD3<Float>] = []
     private var lastCapture: CFAbsoluteTime = 0
+    let fusion = VoxelFusion(voxelSize: 0.01)
+    var isProcessing = false
     var onFrame: (@Sendable (CVPixelBuffer, Double, Int, simd_float4x4, simd_float3x3) -> Void)?
 
     func start() {
@@ -29,12 +31,36 @@ final class ScanEngine: NSObject, ARSessionDelegate {
     func stop() {
         session.pause()
         isScanning = false
-        status = "停止中（\(pointCount)点）"
+        finishProcessing()
+    }
+
+    /// スキャン終了後の補正処理: 外れ値除去 → 平滑化
+    func finishProcessing() {
+        isProcessing = true
+        status = "補正処理中…"
+        fusion.cleanup()
+        fusion.smooth()
+        points = fusion.fusedPoints
+        colors = fusion.fusedColors
+        pointCount = points.count
+        isProcessing = false
+        status = "処理完了（\(pointCount)点）"
+    }
+
+    func exportOBJ() -> URL? {
+        guard fusion.count > 0 else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("depthpro2-scan.obj")
+        do {
+            try fusion.exportOBJ().write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch { return nil }
     }
 
     func clear() {
         points.removeAll()
         colors.removeAll()
+        fusion.clear()
         pointCount = 0
     }
 
@@ -78,8 +104,9 @@ final class ScanEngine: NSObject, ARSessionDelegate {
                 addedColors.append(SIMD3<Float>(t, 0.4, 1 - t))
             }
         }
-        points.append(contentsOf: added)
-        colors.append(contentsOf: addedColors)
+        fusion.add(points: added, colors: addedColors)
+        points = fusion.fusedPoints
+        colors = fusion.fusedColors
         pointCount = points.count
         status = "スキャン中（\(pointCount)点）"
     }

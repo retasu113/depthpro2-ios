@@ -30,6 +30,9 @@ struct ScanView: View {
                     Button("PLY書き出し") { shareURL = scan.exportPLY() }
                         .buttonStyle(.bordered)
                         .disabled(scan.pointCount == 0)
+                    Button("OBJメッシュ") { shareURL = scan.exportOBJ() }
+                        .buttonStyle(.bordered)
+                        .disabled(scan.pointCount == 0)
                 }
                 .padding(.vertical, 8)
                 Text("LiDAR不要。ARKitのカメラ姿勢とDepth Pro 2の深度を融合して点群を作ります。ゆっくり動かしながら対象を一周してください。")

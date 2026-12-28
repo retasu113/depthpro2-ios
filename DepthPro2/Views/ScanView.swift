@@ -36,6 +36,9 @@ struct ScanView: View {
                     Button("STL") { shareURL = scan.exportSTL() }
                         .buttonStyle(.bordered)
                         .disabled(scan.pointCount == 0)
+                    Button("USDZ") { shareURL = scan.exportUSDZ() }
+                        .buttonStyle(.bordered)
+                        .disabled(scan.pointCount == 0)
                 }
                 .padding(.vertical, 8)
                 Text("LiDAR不要。ARKitのカメラ姿勢とDepth Pro 2の深度を融合して点群を作ります。ゆっくり動かしながら対象を一周してください。")
@@ -69,7 +72,8 @@ struct ScanView: View {
                 if let (map, _) = try? await state.engine.predict(
                     pixelBuffer: pb, focalPx: fx * scale) {
                     scan.integrate(depth: map, cameraTransform: transform,
-                                   intrinsics: intrinsics, imageWidth: w)
+                                   intrinsics: intrinsics, imageWidth: w,
+                                   colorBuffer: pb)
                     state.currentDepth = map
                     state.rerender()
                 }

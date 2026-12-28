@@ -5,6 +5,7 @@ import Photos
 
 struct ContentView: View {
     @Environment(AppState.self) private var state
+    @State private var downloader = ModelDownloader()
     @State private var tab = 0
 
     var body: some View {

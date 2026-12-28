@@ -15,6 +15,9 @@ struct ContentView: View {
             ImportView()
                 .tabItem { Label("写真・動画", systemImage: "photo.on.rectangle") }
                 .tag(1)
+            ScanView()
+                .tabItem { Label("3Dスキャン", systemImage: "cube.transparent") }
+                .tag(3)
             SettingsView()
                 .tabItem { Label("設定", systemImage: "gearshape") }
                 .tag(2)

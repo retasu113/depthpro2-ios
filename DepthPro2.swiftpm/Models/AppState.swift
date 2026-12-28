@@ -27,6 +27,7 @@ final class AppState {
     var tapPoint: CGPoint?
     var memoryWarning = false
 
+    let downloader = ModelDownloader()
     let engine = DepthEngine()
     let camera = CameraManager()
     private var busy = false
@@ -63,6 +64,7 @@ final class AppState {
         busy = true
         let scale = Double(resolution.width) / Double(frameWidth)
         let fPx = fx * scale
+        nonisolated(unsafe) let pb = pb
         Task {
             defer { busy = false }
             do {

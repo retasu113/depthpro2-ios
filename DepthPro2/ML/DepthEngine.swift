@@ -2,6 +2,7 @@ import Foundation
 import CoreML
 import CoreVideo
 import Accelerate
+import CoreImage
 
 /// Depth Pro 2 Core ML ステートフル推論エンジン。
 /// MLModel / MLState はこの actor 内でのみ触る。
@@ -30,6 +31,8 @@ actor DepthEngine {
         } else if let pkg = bundle.url(forResource: modelName, withExtension: "mlpackage") {
             do { url = try MLModel.compileModel(at: pkg) }
             catch { throw DepthError.modelLoadFailed(error.localizedDescription) }
+        } else if FileManager.default.fileExists(atPath: ModelDownloader.installedURL(modelName).path) {
+            url = ModelDownloader.installedURL(modelName)
         } else {
             throw DepthError.modelMissing("\(modelName).mlpackage")
         }
@@ -53,7 +56,19 @@ actor DepthEngine {
 
     /// CVPixelBuffer (BGRA) → Float16 MLMultiArray (1,3,H,W) RGB [0,1]
     /// vImage でリサイズ＋チャンネル分離＋Float16変換を行う。
-    static func makeTensor(from pixelBuffer: CVPixelBuffer, width: Int, height: Int) throws -> MLMultiArray {
+    /// ARKitのYCbCrなどBGRA以外の入力をBGRAへ変換する
+    static func bgra(_ source: CVPixelBuffer) throws -> CVPixelBuffer {
+        if CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_32BGRA { return source }
+        var out: CVPixelBuffer?
+        CVPixelBufferCreate(nil, CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source),
+                            kCVPixelFormatType_32BGRA, nil, &out)
+        guard let out else { throw DepthError.invalidInput }
+        CIContext().render(CIImage(cvPixelBuffer: source), to: out)
+        return out
+    }
+
+    static func makeTensor(from source: CVPixelBuffer, width: Int, height: Int) throws -> MLMultiArray {
+        let pixelBuffer = try bgra(source)
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { throw DepthError.invalidInput }
@@ -107,15 +122,17 @@ actor DepthEngine {
         // Float32 planar → Float16 MLMultiArray (1,3,H,W)
         let array = try MLMultiArray(shape: [1, 3, NSNumber(value: height), NSNumber(value: width)],
                                      dataType: .float16)
-        array.withUnsafeMutableBytes { raw, _ in
+        // 行パディングがあり得るのでストライドに従って書き込む
+        array.withUnsafeMutableBytes { raw, strides in
             let out = raw.baseAddress!.assumingMemoryBound(to: Float16.self)
-            var srcBuf = vImage_Buffer(data: planarF, height: vImagePixelCount(height * 3),
-                                       width: vImagePixelCount(width),
-                                       rowBytes: width * MemoryLayout<Float>.size)
-            var dstBuf = vImage_Buffer(data: out, height: vImagePixelCount(height * 3),
-                                       width: vImagePixelCount(width),
-                                       rowBytes: width * MemoryLayout<Float16>.size)
-            _ = vImageConvert_PlanarFtoPlanar16F(&srcBuf, &dstBuf, vImage_Flags(kvImageNoFlags))
+            for c in 0..<3 {
+                for y in 0..<height {
+                    for x in 0..<width {
+                        out[c * strides[1] + y * strides[2] + x * strides[3]] =
+                            Float16(planarF[c * planeCount + y * width + x])
+                    }
+                }
+            }
         }
         return array
     }
@@ -139,10 +156,11 @@ actor DepthEngine {
         }
         // depth_m = f_px / (W * inverse_depth)
         var meters = [Float](repeating: .infinity, count: w * h)
-        let count = min(w * h, inv.count)
+        let strides = inv.strides.map(\.intValue)
+        let rowStride = strides[strides.count - 2], colStride = strides[strides.count - 1]
         func fill<T: BinaryFloatingPoint>(_ buf: UnsafeBufferPointer<T>) {
-            for i in 0..<count {
-                let v = Double(buf[i])
+            for i in 0..<(w * h) {
+                let v = Double(buf[(i / w) * rowStride + (i % w) * colStride])
                 if v > 1e-6, v.isFinite {
                     meters[i] = Float(focalPx / (Double(w) * v))
                 }

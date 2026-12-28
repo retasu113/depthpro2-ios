@@ -5,7 +5,6 @@ import Photos
 
 struct ContentView: View {
     @Environment(AppState.self) private var state
-    @State private var downloader = ModelDownloader()
     @State private var tab = 0
 
     var body: some View {
@@ -40,18 +39,23 @@ struct ContentView: View {
 }
 
 struct ModelMissingView: View {
+    @Environment(AppState.self) private var state
     let message: String
     var body: some View {
         ContentUnavailableView {
-            Label("モデルが未配置です", systemImage: "cube.box")
+            Label("モデルがありません", systemImage: "cube.box")
         } description: {
-            Text("""
-            \(message)
-
-            Hugging Face の apple/DepthPro2-coreml から \
-            depthpro2-s_w4.mlpackage（約51MB）をダウンロードし、\
-            Xcodeプロジェクトに追加して再ビルドしてください。
-            """)
+            Text(state.downloader.status.isEmpty
+                 ? "\(message)\n重みは非商用の研究目的に限り利用できます。"
+                 : state.downloader.status)
+        } actions: {
+            Button("モデルをダウンロード") {
+                Task {
+                    if await state.downloader.download(state.modelName) { await state.loadModel() }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(state.downloader.isDownloading)
         }
     }
 }
@@ -86,7 +90,7 @@ struct DepthDisplayView: View {
                             }
                     }
                 } else if let err = state.modelError, !state.modelLoaded {
-                    ModelMissingView(message: err)
+                    ScrollView { ModelMissingView(message: err) }
                 } else {
                     ProgressView("モデル読み込み中…")
                         .foregroundStyle(.white)

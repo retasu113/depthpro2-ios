@@ -18,6 +18,7 @@ struct SettingsView: View {
                     Picker("Compute Units", selection: $state.compute) {
                         ForEach(ComputeChoice.allCases) { Text($0.label).tag($0) }
                     }
+                    .onChange(of: state.resolution) { Task { await state.reloadForSettingsChange() } }
                     Button("設定を反映して再読み込み") {
                         Task { await state.reloadForSettingsChange() }
                     }

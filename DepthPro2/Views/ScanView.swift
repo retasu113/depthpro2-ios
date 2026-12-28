@@ -63,7 +63,8 @@ struct ScanView: View {
             return
         }
         Task { await state.engine.resetState() }
-        scan.onFrame = { [weak state] pb, fx, w, transform, intrinsics in
+        scan.onFrame = { [weak state] rawPb, fx, w, transform, intrinsics in
+            nonisolated(unsafe) let pb = rawPb
             Task { @MainActor in
                 guard let state, !busy else { return }
                 busy = true

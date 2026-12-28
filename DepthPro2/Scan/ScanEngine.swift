@@ -2,7 +2,6 @@ import Foundation
 import ARKit
 import SceneKit
 import simd
-import ModelIO
 
 /// LiDAR非搭載iPhoneでも使えるスキャン:
 /// ARKitワールドトラッキング（カメラ姿勢）+ Depth Pro 2深度を融合して点群を作る。
@@ -22,6 +21,7 @@ final class ScanEngine: NSObject, ARSessionDelegate {
     var onFrame: (@Sendable (CVPixelBuffer, Double, Int, simd_float4x4, simd_float3x3) -> Void)?
 
     func start() {
+        clear() // トラッキングを初期化するので旧座標のデータは混ぜない
         let config = ARWorldTrackingConfiguration()
         config.worldAlignment = .gravity
         session.delegate = self
@@ -54,33 +54,17 @@ final class ScanEngine: NSObject, ARSessionDelegate {
     func exportUSDZ() -> URL? {
         let mesh = tsdf.marchingCubes()
         guard !mesh.vertices.isEmpty else { return nil }
-        let allocator = MDLMeshBufferDataAllocator()
-        let vertexData = mesh.vertices.withUnsafeBufferPointer { Data(buffer: $0) }
-        let normalData = mesh.normals.withUnsafeBufferPointer { Data(buffer: $0) }
-        let indexData = mesh.indices.withUnsafeBufferPointer { Data(buffer: $0) }
-        let vertexBuffer = allocator.newBuffer(with: vertexData, type: .vertex)
-        let normalBuffer = allocator.newBuffer(with: normalData, type: .vertex)
-        let indexBuffer = allocator.newBuffer(with: indexData, type: .index)
-        let descriptor = MDLVertexDescriptor()
-        descriptor.attributes[0] = MDLVertexAttribute(name: MDLVertexAttributePosition,
-                                                      format: .float3, offset: 0, bufferIndex: 0)
-        descriptor.attributes[1] = MDLVertexAttribute(name: MDLVertexAttributeNormal,
-                                                      format: .float3, offset: 0, bufferIndex: 1)
-        descriptor.layouts[0] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.size)
-        descriptor.layouts[1] = MDLVertexBufferLayout(stride: MemoryLayout<SIMD3<Float>>.size)
-        let submesh = MDLSubmesh(indexBuffer: indexBuffer, indexCount: mesh.indices.count,
-                                 indexType: .uInt32, geometryType: .triangles, material: nil)
-        let mdlMesh = MDLMesh(vertexBuffers: [vertexBuffer, normalBuffer],
-                              vertexCount: mesh.vertices.count,
-                              descriptor: descriptor, submeshes: [submesh])
-        let asset = MDLAsset(bufferAllocator: allocator)
-        asset.add(mdlMesh)
+        // ModelIOはUSDZを書き出せないためSceneKitを使う
+        let geometry = SCNGeometry(
+            sources: [SCNGeometrySource(vertices: mesh.vertices.map { SCNVector3($0.x, $0.y, $0.z) }),
+                      SCNGeometrySource(normals: mesh.normals.map { SCNVector3($0.x, $0.y, $0.z) })],
+            elements: [SCNGeometryElement(indices: mesh.indices, primitiveType: .triangles)])
+        let scene = SCNScene()
+        scene.rootNode.addChildNode(SCNNode(geometry: geometry))
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("depthpro2-scan.usdz")
-        do {
-            try asset.export(to: url)
-            return url
-        } catch { return nil }
+        try? FileManager.default.removeItem(at: url)
+        return scene.write(to: url, options: nil, delegate: nil, progressHandler: nil) ? url : nil
     }
 
     func exportSTL() -> URL? {

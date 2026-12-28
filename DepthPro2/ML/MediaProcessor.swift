@@ -59,7 +59,8 @@ enum MediaProcessor {
         // 動画共通 f_px: 水平FOV約70度相当のフォールバック（EXIF無し）
         let fPx = Double(resolution.width) * 0.71
         while let sample = output.copyNextSampleBuffer() {
-            guard let pb = CMSampleBufferGetImageBuffer(sample) else { continue }
+            guard let rawPb = CMSampleBufferGetImageBuffer(sample) else { continue }
+            nonisolated(unsafe) let pb = rawPb
             let (map, _) = try await engine.predict(pixelBuffer: pb, focalPx: fPx)
             if let img = DepthRenderer.render(map, mode: .color, rangeMin: 0.2, rangeMax: 20) {
                 onFrame(img, map, fPx)

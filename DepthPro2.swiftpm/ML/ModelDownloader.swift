@@ -1,104 +1,64 @@
 import Foundation
-import Compression
+import CoreML
+import Observation
 
-/// アプリ内からDepth Pro 2モデルをダウンロードしてDocumentsに保存する
+/// Hugging Faceの .mlpackage（フォルダ）をファイル単位で取得し、コンパイルして保存する
 @MainActor
 @Observable
 final class ModelDownloader {
-    var progress: Double = 0
     var isDownloading = false
     var status = ""
-    var isInstalled = false
 
-    static let modelURL = URL(string:
-        "https://huggingface.co/apple/DepthPro2-coreml/resolve/main/depthpro2-s_w4.mlpackage.zip")!
+    nonisolated static let repo = "apple/DepthPro2-coreml"
+    nonisolated static let revision = "4e607a682f993bbf95035054fc78ba9ffc81faf2"
 
-    static var documentsModelURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("depthpro2-s_w4.mlpackage")
+    nonisolated static func installedURL(_ name: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: "\(name).mlmodelc")
     }
 
-    init() {
-        isInstalled = FileManager.default.fileExists(atPath: Self.documentsModelURL.path)
+    private struct Entry: Decodable { let type: String; let path: String; let size: Int64 }
+
+    private static func check(_ response: URLResponse) throws {
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
     }
 
-    func download() async {
-        guard !isDownloading else { return }
+    func download(_ name: String) async -> Bool {
+        guard !isDownloading else { return false }
         isDownloading = true
-        progress = 0
-        status = "ダウンロード中…"
         defer { isDownloading = false }
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: staging) }
         do {
-            let (tempURL, _) = try await URLSession.shared.download(from: Self.modelURL)
-            status = "展開中…"
-            let dest = Self.documentsModelURL
-            try? FileManager.default.removeItem(at: dest)
-            try ZipExtractor.extract(zipAt: tempURL,
-                                     to: dest.deletingLastPathComponent())
-            isInstalled = FileManager.default.fileExists(atPath: dest.path)
-            status = isInstalled ? "インストール完了" : "展開に失敗しました"
-            progress = 1
+            status = "ファイル一覧を取得中…"
+            let package = "\(name).mlpackage"
+            let list = URL(string: "https://huggingface.co/api/models/\(Self.repo)/tree/\(Self.revision)/\(package)?recursive=true")!
+            let (data, response) = try await URLSession.shared.data(from: list)
+            try Self.check(response)
+            let files = try JSONDecoder().decode([Entry].self, from: data).filter { $0.type == "file" }
+            guard !files.isEmpty else { throw URLError(.fileDoesNotExist) }
+            for (index, file) in files.enumerated() {
+                status = "ダウンロード中 \(index + 1)/\(files.count)（\(file.size / 1_000_000) MB）"
+                let remote = URL(string: "https://huggingface.co/\(Self.repo)/resolve/\(Self.revision)/\(file.path)")!
+                let (temp, result) = try await URLSession.shared.download(from: remote)
+                try Self.check(result)
+                let size = try fm.attributesOfItem(atPath: temp.path)[.size] as? Int64
+                guard size == file.size else { throw URLError(.cannotDecodeContentData) }
+                let dest = staging.appending(path: file.path)
+                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: temp, to: dest)
+            }
+            status = "コンパイル中…"
+            let compiled = try await MLModel.compileModel(at: staging.appending(path: package))
+            let target = Self.installedURL(name)
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.removeItem(at: target)
+            try fm.moveItem(at: compiled, to: target)
+            status = "インストール完了"
+            return true
         } catch {
             status = "失敗: \(error.localizedDescription)"
+            return false
         }
-    }
-}
-
-/// 最小ZIP展開（stored / deflate対応）
-enum ZipExtractor {
-    static func extract(zipAt url: URL, to directory: URL) throws {
-        let data = try Data(contentsOf: url)
-        var offset = 0
-        while offset + 30 <= data.count {
-            let sig = data[offset..<offset + 4]
-            guard sig == Data([0x50, 0x4B, 0x03, 0x04]) else { break }
-            func u16(_ o: Int) -> Int {
-                Int(data[offset + o]) | Int(data[offset + o + 1]) << 8
-            }
-            func u32(_ o: Int) -> Int {
-                Int(data[offset + o]) | Int(data[offset + o + 1]) << 8
-                    | Int(data[offset + o + 2]) << 16 | Int(data[offset + o + 3]) << 24
-            }
-            let method = u16(8)
-            let compSize = u32(18)
-            let nameLen = u16(26)
-            let extraLen = u16(28)
-            let nameStart = offset + 30
-            let name = String(bytes: data[nameStart..<nameStart + nameLen],
-                              encoding: .utf8) ?? ""
-            let contentStart = nameStart + nameLen + extraLen
-            let content = data[contentStart..<contentStart + compSize]
-            offset = contentStart + compSize
-            guard !name.isEmpty, !name.hasSuffix("/") else { continue }
-            let outURL = directory.appendingPathComponent(name)
-            try FileManager.default.createDirectory(
-                at: outURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true)
-            switch method {
-            case 0:
-                try content.write(to: outURL)
-            case 8:
-                let inflated = try inflate(Data(content), expectedSize: u32(22))
-                try inflated.write(to: outURL)
-            default:
-                throw DepthError.modelLoadFailed("未対応の圧縮方式: \(method)")
-            }
-        }
-    }
-
-    private static func inflate(_ data: Data, expectedSize: Int) throws -> Data {
-        var output = Data(count: expectedSize)
-        let written = output.withUnsafeMutableBytes { dst -> Int in
-            data.withUnsafeBytes { src -> Int in
-                compression_decode_buffer(
-                    dst.baseAddress!.assumingMemoryBound(to: UInt8.self), expectedSize,
-                    src.baseAddress!.assumingMemoryBound(to: UInt8.self), data.count,
-                    nil, COMPRESSION_ZLIB)
-            }
-        }
-        guard written == expectedSize else {
-            throw DepthError.modelLoadFailed("展開に失敗")
-        }
-        return output
     }
 }

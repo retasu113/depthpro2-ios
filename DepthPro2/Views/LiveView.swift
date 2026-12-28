@@ -64,7 +64,8 @@ struct LiveView: View {
             return
         }
         await state.engine.resetState()
-        state.camera.onFrame = { [weak state] pb, fx, w in
+        state.camera.onFrame = { [weak state] rawPb, fx, w in
+            nonisolated(unsafe) let pb = rawPb
             Task { @MainActor in state?.processLiveFrame(pb, fx: fx, frameWidth: w) }
         }
         state.camera.start()

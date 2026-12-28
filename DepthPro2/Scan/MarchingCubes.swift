@@ -8,6 +8,7 @@ final class TSDFVolume {
         var tsdf: Float = 0
         var weight: Float = 0
         var color: SIMD3<Float> = .zero
+        var colorWeight: Float = 0
     }
     let voxelSize: Float
     let truncation: Float
@@ -48,12 +49,13 @@ final class TSDFVolume {
             let tsdf = max(-1, min(1, sdf / truncation))
             var cell = cells[k] ?? Cell()
             let w: Float = 1
-            let newWeight = min(cell.weight + w, 32)
+            let newWeight = cell.weight + w
             cell.tsdf = (cell.tsdf * cell.weight + tsdf * w) / newWeight
             if abs(sdf) < voxelSize * 1.5 {
-                cell.color = (cell.color * cell.weight + color * w) / newWeight
+                cell.color = (cell.color * cell.colorWeight + color * w) / (cell.colorWeight + w)
+                cell.colorWeight = min(cell.colorWeight + w, 32)
             }
-            cell.weight = newWeight
+            cell.weight = min(newWeight, 32)
             cells[k] = cell
         }
     }
@@ -95,7 +97,7 @@ final class TSDFVolume {
             let dz = (value(k &+ SIMD3(0,0,1)) ?? 0) - (value(k &- SIMD3(0,0,1)) ?? 0)
             let g = SIMD3<Float>(dx, dy, dz)
             let l = simd_length(g)
-            return l > 0 ? -g / l : SIMD3(0, 1, 0)
+            return l > 0 ? g / l : SIMD3(0, 1, 0)
         }
         // 符号変化のあるキューブごとに頂点を1つ置く
         var cubeVertex: [SIMD3<Int32>: UInt32] = [:]
@@ -137,7 +139,7 @@ final class TSDFVolume {
                 let nk = k &+ axisDirs[axis]
                 guard let v1 = value(nk), (v0 < 0) != (v1 < 0) else { continue }
                 // 辺の周りの4キューブ
-                let others = [0, 1, 2].filter { $0 != axis }
+                let others = [(axis + 1) % 3, (axis + 2) % 3] // 巡回順で面の向きを揃える
                 func offset(_ a: Int32, _ b: Int32) -> SIMD3<Int32> {
                     var o = SIMD3<Int32>(0, 0, 0)
                     o[others[0]] = a

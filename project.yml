@@ -1,0 +1,24 @@
+name: DepthPro2
+options:
+  bundleIdPrefix: com.retasu
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  DepthPro2:
+    type: application
+    platform: iOS
+    sources:
+      - DepthPro2
+    info:
+      path: DepthPro2/Info.plist
+      properties:
+        NSCameraUsageDescription: ライブ映像から深度を推定するためにカメラを使用します
+        NSPhotoLibraryAddUsageDescription: 生成した深度画像を保存するために使用します
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.retasu.depthpro2
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: DepthPro2/Info.plist

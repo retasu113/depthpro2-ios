@@ -124,3 +124,44 @@ final class VoxelFusion {
         return out
     }
 }
+
+extension VoxelFusion {
+    /// バイナリSTL（3Dプリンタ用）。四角形面を2三角形に分割。
+    func exportSTL() -> Data {
+        let keys = Set(voxels.keys)
+        let s = voxelSize
+        let dirs: [(SIMD3<Int32>, [SIMD3<Float>])] = [
+            (SIMD3(1, 0, 0),  [SIMD3(1,0,0), SIMD3(1,1,0), SIMD3(1,1,1), SIMD3(1,0,1)]),
+            (SIMD3(-1, 0, 0), [SIMD3(0,0,1), SIMD3(0,1,1), SIMD3(0,1,0), SIMD3(0,0,0)]),
+            (SIMD3(0, 1, 0),  [SIMD3(0,1,0), SIMD3(0,1,1), SIMD3(1,1,1), SIMD3(1,1,0)]),
+            (SIMD3(0, -1, 0), [SIMD3(0,0,0), SIMD3(1,0,0), SIMD3(1,0,1), SIMD3(0,0,1)]),
+            (SIMD3(0, 0, 1),  [SIMD3(0,0,1), SIMD3(1,0,1), SIMD3(1,1,1), SIMD3(0,1,1)]),
+            (SIMD3(0, 0, -1), [SIMD3(1,0,0), SIMD3(0,0,0), SIMD3(0,1,0), SIMD3(1,1,0)]),
+        ]
+        var triangles: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = []
+        for k in keys {
+            let origin = SIMD3<Float>(Float(k.x), Float(k.y), Float(k.z)) * s
+            for (dir, corners) in dirs {
+                if keys.contains(k &+ dir) { continue }
+                let v = corners.map { origin + $0 * s }
+                triangles.append((v[0], v[1], v[2]))
+                triangles.append((v[0], v[2], v[3]))
+            }
+        }
+        var data = Data(count: 80)
+        var count = UInt32(triangles.count)
+        data.append(Data(bytes: &count, count: 4))
+        for (a, b, c) in triangles {
+            let n = simd_normalize(simd_cross(b - a, c - a))
+            for v in [n, a, b, c] {
+                var x = v.x, y = v.y, z = v.z
+                data.append(Data(bytes: &x, count: 4))
+                data.append(Data(bytes: &y, count: 4))
+                data.append(Data(bytes: &z, count: 4))
+            }
+            var attr: UInt16 = 0
+            data.append(Data(bytes: &attr, count: 2))
+        }
+        return data
+    }
+}

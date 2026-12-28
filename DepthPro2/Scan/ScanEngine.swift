@@ -47,6 +47,16 @@ final class ScanEngine: NSObject, ARSessionDelegate {
         status = "処理完了（\(pointCount)点）"
     }
 
+    func exportSTL() -> URL? {
+        guard fusion.count > 0 else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("depthpro2-scan.stl")
+        do {
+            try fusion.exportSTL().write(to: url)
+            return url
+        } catch { return nil }
+    }
+
     func exportOBJ() -> URL? {
         guard fusion.count > 0 else { return nil }
         let url = FileManager.default.temporaryDirectory
